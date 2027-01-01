@@ -11,6 +11,33 @@ REGEX_PRESETS = {
 }
 
 
+def validate_rules_structure(rules: Any) -> None:
+    """Validate the structure of a list of rule definitions."""
+    if not isinstance(rules, list):
+        raise ValueError("Rules must be an array.")
+
+    for index, rule in enumerate(rules):
+        if not isinstance(rule, dict):
+            raise ValueError(f"Rule {index + 1} must be an object.")
+        rule_type = rule.get("type")
+        if not isinstance(rule_type, str) or not rule_type:
+            raise ValueError(f"Rule {index + 1} must have a string type.")
+        if rule_type in {"not_null", "range", "allowed_values", "regex"}:
+            if not isinstance(rule.get("column"), str) or not rule["column"]:
+                raise ValueError(f"Rule {index + 1} must have a column name.")
+        if rule_type == "required_columns":
+            columns = rule.get("columns")
+            if not isinstance(columns, list) or not all(isinstance(c, str) for c in columns):
+                raise ValueError(f"Rule {index + 1} columns must be an array of strings.")
+        if rule_type == "range":
+            if any(rule.get(key) is not None and type(rule[key]) not in (int, float) for key in ("min", "max")):
+                raise ValueError(f"Rule {index + 1} bounds must be numbers.")
+        if rule_type == "allowed_values":
+            values = rule.get("values")
+            if not isinstance(values, list) or any(isinstance(value, (list, dict)) for value in values):
+                raise ValueError(f"Rule {index + 1} values must be an array of scalars.")
+
+
 class DataValidator:
     """
     Deterministic Rule-Based Validation Engine.

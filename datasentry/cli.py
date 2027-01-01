@@ -34,7 +34,7 @@ if sys.platform == "win32":
     except Exception:
         pass
 
-from datasentry.core.validator import DataValidator
+from datasentry.core.validator import DataValidator, validate_rules_structure
 from datasentry.core.drift import DriftDetector
 from datasentry.core.ml_anomaly import MLAnomalyDetector
 from datasentry.core.reporter import generate_html_report, generate_json_report
@@ -141,16 +141,28 @@ def validate(
     rules = []
 
     if rules_file and Path(rules_file).exists():
-        with open(rules_file, "r") as f:
-            rules_data = json.load(f)
-            if isinstance(rules_data, list):
-                rules = rules_data
-            elif isinstance(rules_data, dict):
-                rules = rules_data.get("rules", [])
-            else:
-                raise typer.BadParameter(
-                    "Rules file must contain a JSON array or an object with a 'rules' array."
-                )
+        try:
+            with open(rules_file, "r", encoding="utf-8") as f:
+                rules_data = json.load(f)
+        except (json.JSONDecodeError, OSError) as exc:
+            console.print(f"[bold red]Error:[/bold red] Invalid rules JSON: {exc}")
+            raise typer.Exit(code=1)
+
+        if isinstance(rules_data, list):
+            rules = rules_data
+        elif isinstance(rules_data, dict):
+            rules = rules_data.get("rules")
+        else:
+            console.print(
+                "[bold red]Error:[/bold red] Rules file must contain a JSON array or an object with a 'rules' array."
+            )
+            raise typer.Exit(code=1)
+
+        try:
+            validate_rules_structure(rules)
+        except ValueError as exc:
+            console.print(f"[bold red]Error:[/bold red] {exc}")
+            raise typer.Exit(code=1)
     elif rules_file:
         console.print(f"[bold red]Error:[/bold red] Rules file '{rules_file}' does not exist.")
         raise typer.Exit(code=1)
