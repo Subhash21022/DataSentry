@@ -139,13 +139,14 @@ class MLAnomalyDetector:
                 "anomalies": [],
             }
 
-        # Select numeric columns
+        # Select numeric columns (exclude booleans, which pandas counts as numeric)
         if feature_columns:
             numeric_cols = [
                 c
                 for c in feature_columns
                 if c in self.df.columns
                 and pd.api.types.is_numeric_dtype(self.df[c])
+                and not pd.api.types.is_bool_dtype(self.df[c])
             ]
         else:
             numeric_cols = self.df.select_dtypes(
