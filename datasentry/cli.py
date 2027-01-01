@@ -293,6 +293,11 @@ def drift(
     reference_file: str = typer.Argument(..., help="Path to the reference CSV or Parquet file"),
     current_file: str = typer.Argument(..., help="Path to the current CSV or Parquet file"),
     alpha: float = typer.Option(0.05, "--alpha", "-a", help="Significance level for the drift tests"),
+    correction: str = typer.Option(
+        "none",
+        "--correction",
+        help="Adjust p-values when testing many columns: none or bh (Benjamini-Hochberg)",
+    ),
     output_json: Optional[str] = typer.Option(None, "--json", help="Save drift output to JSON"),
     fail_on_drift: bool = typer.Option(
         False,
@@ -312,7 +317,9 @@ def drift(
     current_df = load_profiler(current_file).df
 
     try:
-        result = DriftDetector(reference_df, current_df, alpha=alpha).detect()
+        result = DriftDetector(
+            reference_df, current_df, alpha=alpha, correction=correction
+        ).detect()
     except ValueError as exc:
         console.print(f"[bold red]Error:[/bold red] {exc}")
         raise typer.Exit(code=1)
@@ -323,7 +330,8 @@ def drift(
             f"[bold]Tested Columns:[/bold] {summary['tested_columns']} | "
             f"[bold]Drifted:[/bold] [red]{summary['drifted_columns']} "
             f"({summary['drift_share'] * 100:.1f}%)[/red] | "
-            f"[bold]Alpha:[/bold] {result['alpha']}",
+            f"[bold]Alpha:[/bold] {result['alpha']} | "
+            f"[bold]Correction:[/bold] {result['correction']}",
             title="📉 Data Drift Summary",
             border_style="cyan",
         )
@@ -334,6 +342,8 @@ def drift(
     table.add_column("Test")
     table.add_column("Statistic", justify="right")
     table.add_column("P Value", justify="right")
+    if result["correction"] != "none":
+        table.add_column("Adjusted P", justify="right")
     table.add_column("Drift", justify="center")
 
     for col_name, col_data in result["columns"].items():
@@ -342,13 +352,10 @@ def drift(
             test_name, statistic = "KS", col_data["ks_statistic"]
         else:
             test_name, statistic = "Chi-square", col_data["chi2_statistic"]
-        table.add_row(
-            col_name,
-            test_name,
-            f"{statistic:.4f}",
-            f"{col_data['p_value']:.4g}",
-            drift_str,
-        )
+        p_values = [f"{col_data['p_value']:.4g}"]
+        if "adjusted_p_value" in col_data:
+            p_values.append(f"{col_data['adjusted_p_value']:.4g}")
+        table.add_row(col_name, test_name, f"{statistic:.4f}", *p_values, drift_str)
 
     console.print(table)
 

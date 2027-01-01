@@ -1,6 +1,6 @@
 """Data drift detection for numeric and categorical columns."""
 
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 import numpy as np
 import pandas as pd
@@ -8,6 +8,9 @@ from scipy.stats import chi2_contingency, ks_2samp
 
 # A chi-square p-value is unreliable when expected counts fall below this.
 MIN_EXPECTED_COUNT = 5
+
+# How to adjust p-values when many columns are tested at once.
+CORRECTIONS = ("none", "bh")
 
 
 def _column_kind(series: pd.Series) -> Optional[str]:
@@ -52,6 +55,19 @@ def _group_rare_categories(counts: pd.DataFrame) -> pd.DataFrame:
     return groups
 
 
+def _benjamini_hochberg(p_values: List[float]) -> np.ndarray:
+    """Return Benjamini-Hochberg adjusted p-values in the original order."""
+    p = np.asarray(p_values, dtype=float)
+    n = len(p)
+    order = np.argsort(p)
+    scaled = p[order] * n / np.arange(1, n + 1)
+    # Going from largest to smallest, never let an adjusted value increase.
+    adjusted = np.minimum.accumulate(scaled[::-1])[::-1]
+    result = np.empty(n)
+    result[order] = np.minimum(adjusted, 1.0)
+    return result
+
+
 class DriftDetector:
     """Compare a reference dataset against a current dataset column by column.
 
@@ -60,6 +76,9 @@ class DriftDetector:
     counts, with rare categories grouped together. A column is flagged as
     drifted when the p-value falls below ``alpha``. The ``test`` field of each
     column names the test that was used.
+
+    Testing many columns makes false alarms likely. ``correction="bh"`` applies
+    the Benjamini-Hochberg adjustment and flags drift on the adjusted p-value.
     """
 
     def __init__(
@@ -67,12 +86,16 @@ class DriftDetector:
         reference: pd.DataFrame,
         current: pd.DataFrame,
         alpha: float = 0.05,
+        correction: str = "none",
     ):
         if not 0 < alpha < 1:
             raise ValueError("alpha must be between 0 and 1 (exclusive).")
+        if correction not in CORRECTIONS:
+            raise ValueError("correction must be 'none' or 'bh'.")
         self.reference = reference.copy()
         self.current = current.copy()
         self.alpha = alpha
+        self.correction = correction
 
     def detect(self) -> Dict[str, Any]:
         columns: Dict[str, Any] = {}
@@ -125,7 +148,7 @@ class DriftDetector:
             columns[col] = {
                 "test": "ks",
                 "ks_statistic": round(statistic, 6),
-                "p_value": round(p_value, 6),
+                "p_value": p_value,
                 "drift": bool(p_value < self.alpha),
                 "reference_count": int(len(ref_values)),
                 "current_count": int(len(cur_values)),
@@ -133,10 +156,20 @@ class DriftDetector:
                 "current_mean": round(float(np.mean(cur_values)), 6),
             }
 
+        if self.correction == "bh":
+            adjusted = _benjamini_hochberg([c["p_value"] for c in columns.values()])
+            for column, value in zip(columns.values(), adjusted):
+                column["adjusted_p_value"] = round(float(value), 6)
+                column["drift"] = bool(value < self.alpha)
+        # Round only now, so the correction uses the exact p-values.
+        for column in columns.values():
+            column["p_value"] = round(column["p_value"], 6)
+
         tested = len(columns)
         drifted = sum(1 for c in columns.values() if c["drift"])
         return {
             "alpha": self.alpha,
+            "correction": self.correction,
             "columns": columns,
             "skipped_columns": skipped,
             "summary": {
@@ -165,7 +198,7 @@ class DriftDetector:
         return {
             "test": "chi_square",
             "chi2_statistic": round(statistic, 6),
-            "p_value": round(p_value, 6),
+            "p_value": p_value,
             "drift": bool(p_value < self.alpha),
             "reference_count": int(len(ref)),
             "current_count": int(len(cur)),

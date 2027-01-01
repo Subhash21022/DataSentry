@@ -214,6 +214,28 @@ def test_api_drift_rejects_invalid_alpha(drift_files, alpha):
     assert "alpha" in response.json()["detail"]
 
 
+def test_api_drift_accepts_correction(drift_files):
+    response = client.post(
+        "/api/drift", files=drift_files, data={"correction": "bh"}
+    )
+
+    assert response.status_code == 200
+    result = response.json()
+    assert result["correction"] == "bh"
+    # With one column there is nothing to adjust for.
+    price = result["columns"]["price"]
+    assert price["adjusted_p_value"] == price["p_value"]
+
+
+def test_api_drift_rejects_invalid_correction(drift_files):
+    response = client.post(
+        "/api/drift", files=drift_files, data={"correction": "abc"}
+    )
+
+    assert response.status_code == 422
+    assert "correction" in response.json()["detail"]
+
+
 @pytest.mark.parametrize("field", ["reference_file", "current_file"])
 def test_api_drift_rejects_malformed_csv(drift_files, field):
     drift_files[field] = ("empty.csv", b"", "text/csv")

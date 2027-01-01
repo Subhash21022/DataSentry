@@ -6,7 +6,7 @@ import pytest
 from typer.testing import CliRunner
 
 from datasentry.cli import app
-from datasentry.core.drift import DriftDetector
+from datasentry.core.drift import DriftDetector, _benjamini_hochberg
 
 
 def test_identical_distributions_show_no_drift():
@@ -268,3 +268,67 @@ def test_cli_fail_on_drift_returns_zero_without_drift(tmp_path):
     )
 
     assert res.exit_code == 0, res.output
+
+
+@pytest.fixture
+def wide_tables():
+    """20 columns that did not change and one, "shifted", that did."""
+    rng = np.random.default_rng(0)
+    names = [f"c{i}" for i in range(20)]
+    ref = pd.DataFrame(rng.normal(size=(200, 20)), columns=names)
+    cur = pd.DataFrame(rng.normal(size=(200, 20)), columns=names)
+    ref["shifted"] = rng.normal(0, 1, 200)
+    cur["shifted"] = rng.normal(2, 1, 200)
+    return ref, cur
+
+
+def drifted_columns(result):
+    return [name for name, col in result["columns"].items() if col["drift"]]
+
+
+def test_benjamini_hochberg_keeps_order_and_never_reverses_ranks():
+    adjusted = _benjamini_hochberg([0.031, 0.5, 0.01, 0.03])
+    assert adjusted == pytest.approx([0.124 / 3, 0.5, 0.04, 0.124 / 3])
+    assert len(_benjamini_hochberg([])) == 0
+
+
+def test_correction_removes_false_alarms_but_keeps_real_drift(wide_tables):
+    plain = DriftDetector(*wide_tables).detect()
+    corrected = DriftDetector(*wide_tables, correction="bh").detect()
+
+    assert len(drifted_columns(plain)) > 1
+    assert drifted_columns(corrected) == ["shifted"]
+    assert corrected["summary"]["drifted_columns"] == 1
+    for name, col in corrected["columns"].items():
+        assert col["p_value"] == plain["columns"][name]["p_value"]
+        assert col["adjusted_p_value"] >= col["p_value"]
+
+
+def test_no_correction_by_default(wide_tables):
+    result = DriftDetector(*wide_tables).detect()
+    assert result["correction"] == "none"
+    assert all("adjusted_p_value" not in col for col in result["columns"].values())
+
+
+def test_invalid_correction_raises():
+    df = pd.DataFrame({"x": [1.0, 2.0]})
+    with pytest.raises(ValueError, match="correction"):
+        DriftDetector(df, df, correction="abc")
+
+
+def test_cli_correction_stops_a_false_failure(tmp_path, wide_tables):
+    ref, cur = (table.drop(columns="shifted") for table in wide_tables)
+    ref.to_csv(tmp_path / "ref.csv", index=False)
+    cur.to_csv(tmp_path / "cur.csv", index=False)
+    command = [
+        "drift",
+        str(tmp_path / "ref.csv"),
+        str(tmp_path / "cur.csv"),
+        "--fail-on-drift",
+    ]
+
+    plain = CliRunner().invoke(app, command)
+    corrected = CliRunner().invoke(app, command + ["--correction", "bh"])
+
+    assert plain.exit_code == 1, plain.output
+    assert corrected.exit_code == 0, corrected.output
