@@ -258,7 +258,13 @@ class MLAnomalyDetector:
             # Read each scalar from its column to avoid coercing integer IDs to floats.
             for pos, column in enumerate(self.df.columns):
                 value = self.df.iat[idx, pos]
-                if pd.isna(value) or (
+                if not pd.api.types.is_scalar(value):
+                    row_data[column] = (
+                        str(value.tolist())
+                        if isinstance(value, np.ndarray)
+                        else str(value)
+                    )
+                elif pd.isna(value) or (
                     isinstance(value, (float, np.floating)) and np.isinf(value)
                 ):
                     # JSON has no infinity, so return it as null.
