@@ -115,9 +115,11 @@ class DataProfiler:
                     if finite_distinct > 1 and len(finite_num) > 2:
                         skewness = _finite_float(stats.skew(finite_num), 2)
 
+                    # Preserve integer bounds that a float cannot represent exactly.
+                    bound = int if pd.api.types.is_integer_dtype(finite_num) else _finite_float
                     col_meta.update({
-                        "min": _finite_float(finite_num.min()),
-                        "max": _finite_float(finite_num.max()),
+                        "min": bound(finite_num.min()),
+                        "max": bound(finite_num.max()),
                         "mean": _finite_float(finite_num.mean(), 2),
                         "std": _finite_float(finite_num.std(), 2) if len(finite_num) > 1 else 0.0,
                         "median": _finite_float(finite_num.median(), 2),

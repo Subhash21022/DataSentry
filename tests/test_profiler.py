@@ -118,6 +118,27 @@ def test_boolean_profile_counts_categories(dtype):
     assert column["null_count"] == int(dtype == "boolean")
 
 
+@pytest.mark.parametrize(
+    "dtype, lower, upper",
+    [
+        ("int64", -(2**53 + 1), 2**53 + 1),
+        ("Int64", 2**53 + 1, 2**53 + 3),
+        ("UInt64", 2**63 + 1, 2**63 + 3),
+    ],
+)
+def test_integer_bounds_preserve_exact_values(dtype, lower, upper):
+    values = [upper, lower]
+    if dtype != "int64":
+        values.append(None)
+    df = pd.DataFrame({"id": pd.Series(values, dtype=dtype)})
+
+    report = DataProfiler(df).run_profile()
+    column = json.loads(json.dumps(report, allow_nan=False))["columns"]["id"]
+
+    assert column["min"] == lower
+    assert column["max"] == upper
+
+
 def test_profiler_handles_mixed_and_all_infinite_values():
     df = pd.DataFrame({
         "mixed": [1.0, 2.0, 3.0, float("inf"), float("-inf")],
