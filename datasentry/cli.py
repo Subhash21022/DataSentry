@@ -5,6 +5,7 @@ from typing import Optional
 
 import typer
 from rich.console import Console
+from rich.markup import escape
 from rich.panel import Panel
 from rich.table import Table
 import pandas as pd
@@ -59,10 +60,10 @@ def profile(
     path = Path(filepath)
 
     if not path.exists():
-        console.print(f"[bold red]Error:[/bold red] File '{filepath}' does not exist.")
+        console.print(f"[bold red]Error:[/bold red] File '{escape(filepath)}' does not exist.")
         raise typer.Exit(code=1)
 
-    with console.status(f"[bold cyan]Profiling {path.name}...[/bold cyan]"):
+    with console.status(f"[bold cyan]Profiling {escape(path.name)}...[/bold cyan]"):
         profiler = load_profiler(filepath)
         report = profiler.run_profile()
 
@@ -99,11 +100,11 @@ def profile(
         null_color = "red" if col_data["null_count"] > 0 else "green"
 
         table.add_row(
-            col_name,
-            col_data["semantic_type"],
+            escape(str(col_name)),
+            escape(str(col_data["semantic_type"])),
             f"[{null_color}]{col_data['null_count']} ({col_data['null_percentage']}%) [/{null_color}]",
             str(col_data["distinct_count"]),
-            summary_str,
+            escape(summary_str),
         )
 
     console.print(table)
@@ -114,11 +115,12 @@ def profile(
         console.print("\n[bold yellow]💡 Intelligent Cleaning Suggestions:[/bold yellow]")
 
         for s in suggestions:
-            console.print(f"  • [{s['severity'].upper()}] {s['message']}")
+            label = f"[{s['severity'].upper()}] {s['message']}"
+            console.print(f"  • {escape(label)}")
 
     if output_json:
         generate_json_report(report, output_json)
-        console.print(f"\n[green]Saved JSON profile to {output_json}[/green]")
+        console.print(f"\n[green]Saved JSON profile to {escape(output_json)}[/green]")
 
 
 @app.command()
@@ -133,7 +135,7 @@ def validate(
     path = Path(filepath)
 
     if not path.exists():
-        console.print(f"[bold red]Error:[/bold red] File '{filepath}' does not exist.")
+        console.print(f"[bold red]Error:[/bold red] File '{escape(filepath)}' does not exist.")
         raise typer.Exit(code=1)
 
     df = load_profiler(filepath).df
@@ -152,7 +154,7 @@ def validate(
                     "Rules file must contain a JSON array or an object with a 'rules' array."
                 )
     elif rules_file:
-        console.print(f"[bold red]Error:[/bold red] Rules file '{rules_file}' does not exist.")
+        console.print(f"[bold red]Error:[/bold red] Rules file '{escape(rules_file)}' does not exist.")
         raise typer.Exit(code=1)
     else:
         rules = [
@@ -176,8 +178,8 @@ def validate(
         status_str = "[bold green]PASS[/bold green]" if r["passed"] else "[bold red]FAIL[/bold red]"
 
         table.add_row(
-            r["type"],
-            r["description"],
+            escape(str(r["type"])),
+            escape(str(r["description"])),
             status_str,
             str(r["violations_count"]),
         )
@@ -186,7 +188,7 @@ def validate(
 
     if output_json:
         generate_json_report(result, output_json)
-        console.print(f"\n[green]Saved JSON validation results to {output_json}[/green]")
+        console.print(f"\n[green]Saved JSON validation results to {escape(output_json)}[/green]")
 
     if not result["success"]:
         console.print(f"\n[bold red]Validation Failed:[/bold red] {result['failed_rules']} rule(s) failed.")
@@ -224,11 +226,11 @@ def detect_anomalies(
     path = Path(filepath)
 
     if not path.exists():
-        console.print(f"[bold red]Error:[/bold red] File '{filepath}' does not exist.")
+        console.print(f"[bold red]Error:[/bold red] File '{escape(filepath)}' does not exist.")
         raise typer.Exit(code=1)
 
     with console.status(
-        f"[bold magenta]Running {algorithm} anomaly detection...[/bold magenta]"
+        f"[bold magenta]Running {escape(algorithm)} anomaly detection...[/bold magenta]"
     ):
         df = load_profiler(filepath).df
 
@@ -241,11 +243,11 @@ def detect_anomalies(
             )
             result = detector.detect_anomalies()
         except ValueError as exc:
-            console.print(f"[bold red]Error:[/bold red] {exc}")
+            console.print(f"[bold red]Error:[/bold red] {escape(str(exc))}")
             raise typer.Exit(code=1)
 
     if "error" in result:
-        console.print(f"[bold red]Error:[/bold red] {result['error']}")
+        console.print(f"[bold red]Error:[/bold red] {escape(str(result['error']))}")
         raise typer.Exit(code=1)
 
     console.print(
@@ -274,8 +276,8 @@ def detect_anomalies(
             table.add_row(
                 str(item["row_index"]),
                 f"{item['anomaly_score']:.3f}",
-                f"{item['suspected_primary_feature']} (z={item['feature_z_score']})",
-                snapshot,
+                f"{escape(str(item['suspected_primary_feature']))} (z={item['feature_z_score']})",
+                escape(snapshot),
             )
 
         console.print(table)
@@ -285,7 +287,7 @@ def detect_anomalies(
 
     if output_json:
         generate_json_report(result, output_json)
-        console.print(f"\n[green]Saved JSON anomaly report to {output_json}[/green]")
+        console.print(f"\n[green]Saved JSON anomaly report to {escape(output_json)}[/green]")
 
 
 @app.command()
@@ -305,7 +307,7 @@ def drift(
     """
     for filepath in (reference_file, current_file):
         if not Path(filepath).exists():
-            console.print(f"[bold red]Error:[/bold red] File '{filepath}' does not exist.")
+            console.print(f"[bold red]Error:[/bold red] File '{escape(filepath)}' does not exist.")
             raise typer.Exit(code=1)
 
     reference_df = load_profiler(reference_file).df
@@ -314,7 +316,7 @@ def drift(
     try:
         result = DriftDetector(reference_df, current_df, alpha=alpha).detect()
     except ValueError as exc:
-        console.print(f"[bold red]Error:[/bold red] {exc}")
+        console.print(f"[bold red]Error:[/bold red] {escape(str(exc))}")
         raise typer.Exit(code=1)
 
     summary = result["summary"]
@@ -345,7 +347,7 @@ def drift(
         else:
             test_name, statistic = "Chi-square", col_data["chi2_statistic"]
         table.add_row(
-            col_name,
+            escape(str(col_name)),
             test_name,
             f"{statistic:.4f}",
             f"{col_data['p_value']:.4g}",
@@ -355,11 +357,11 @@ def drift(
     console.print(table)
 
     for col_name, reason in result["skipped_columns"].items():
-        console.print(f"  • Skipped '{col_name}': {reason}")
+        console.print(f"  • Skipped '{escape(str(col_name))}': {escape(str(reason))}")
 
     if output_json:
         generate_json_report(result, output_json)
-        console.print(f"\n[green]Saved JSON drift report to {output_json}[/green]")
+        console.print(f"\n[green]Saved JSON drift report to {escape(output_json)}[/green]")
     if fail_on_drift and summary["drifted_columns"] > 0:
         raise typer.Exit(code=1)
 
@@ -375,7 +377,7 @@ def report(
     path = Path(filepath)
 
     if not path.exists():
-        console.print(f"[bold red]Error:[/bold red] File '{filepath}' does not exist.")
+        console.print(f"[bold red]Error:[/bold red] File '{escape(filepath)}' does not exist.")
         raise typer.Exit(code=1)
 
     report_format = format.lower()
@@ -389,10 +391,10 @@ def report(
 
     if report_format == "html":
         generate_html_report(profile_data, output)
-        console.print(f"[bold green]Successfully generated HTML report at: {output}[/bold green]")
+        console.print(f"[bold green]Successfully generated HTML report at: {escape(output)}[/bold green]")
     else:
         generate_json_report(profile_data, output)
-        console.print(f"[bold green]Successfully generated JSON report at: {output}[/bold green]")
+        console.print(f"[bold green]Successfully generated JSON report at: {escape(output)}[/bold green]")
 
 
 @app.command()
