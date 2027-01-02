@@ -20,6 +20,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
             --accent: #38bdf8;
             --success: #22c55e;
             --warning: #f59e0b;
+            --orange: #f97316;
             --danger: #ef4444;
         }
         * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
@@ -33,9 +34,10 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         .metric-title { font-size: 0.875rem; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.05em; }
         .metric-value { font-size: 2rem; font-weight: 700; margin-top: 0.5rem; }
         .score-circle { display: inline-flex; align-items: center; justify-content: center; width: 64px; height: 64px; border-radius: 50%; font-size: 1.5rem; font-weight: bold; }
-        .score-A { background: rgba(34, 197, 94, 0.2); color: var(--success); border: 2px solid var(--success); }
+        .score-A, .score-A\\+ { background: rgba(34, 197, 94, 0.2); color: var(--success); border: 2px solid var(--success); }
         .score-B { background: rgba(56, 189, 248, 0.2); color: var(--accent); border: 2px solid var(--accent); }
         .score-C { background: rgba(245, 158, 11, 0.2); color: var(--warning); border: 2px solid var(--warning); }
+        .score-D { background: rgba(249, 115, 22, 0.2); color: var(--orange); border: 2px solid var(--orange); }
         .score-F { background: rgba(239, 68, 68, 0.2); color: var(--danger); border: 2px solid var(--danger); }
         table { width: 100%; border-collapse: collapse; margin-top: 1rem; font-size: 0.9rem; }
         th, td { padding: 0.75rem 1rem; text-align: left; border-bottom: 1px solid var(--border); }
