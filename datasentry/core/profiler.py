@@ -14,8 +14,48 @@ def _finite_float(value: Any, decimals: Optional[int] = None) -> Optional[float]
     return round(num, decimals) if decimals is not None else num
 
 
+def _value_to_text(value: Any) -> str:
+    """Convert a non-scalar value such as a list, array, or dict to text."""
+    if isinstance(value, np.ndarray):
+        return str(value.tolist())
+    return str(value)
+
+
+def _has_nested_values(series: pd.Series) -> bool:
+    """Return True if an object column contains non-scalar values."""
+    return pd.api.types.is_object_dtype(series) and any(
+        not pd.api.types.is_scalar(v) for v in series
+    )
+
+
+def _to_hashable_series(series: pd.Series) -> pd.Series:
+    """Convert non-scalar values in a Series to text so hashing operations succeed."""
+    if not _has_nested_values(series):
+        return series
+    return series.map(
+        lambda v: v if pd.api.types.is_scalar(v) else _value_to_text(v)
+    )
+
+
+def _to_hashable_frame(df: pd.DataFrame) -> pd.DataFrame:
+    """Return a DataFrame whose nested-value columns are converted to text."""
+    converted = {
+        pos: _to_hashable_series(df.iloc[:, pos])
+        for pos in range(df.shape[1])
+        if _has_nested_values(df.iloc[:, pos])
+    }
+    if not converted:
+        return df
+    result = df.copy()
+    for pos, series in converted.items():
+        result.isetitem(pos, series)
+    return result
+
+
 def _sanitize_sample_value(value: Any) -> Any:
-    """Convert a DataFrame scalar into a JSON-compliant Python value."""
+    """Convert a DataFrame value into a JSON-compliant Python value."""
+    if not pd.api.types.is_scalar(value):
+        return _value_to_text(value)
     if pd.isna(value):
         return None
     if hasattr(value, "item"):
@@ -53,9 +93,13 @@ class DataProfiler:
         df = pd.read_parquet(filepath, **kwargs)
         return cls(df)
 
+    def _count_duplicate_rows(self) -> int:
+        return int(_to_hashable_frame(self.df).duplicated().sum())
+
     def infer_semantic_type(self, series: pd.Series) -> str:
         """Infer semantic type beyond basic pandas dtypes."""
-        non_null = series.dropna().astype(str)
+        hashable_series = _to_hashable_series(series)
+        non_null = hashable_series.dropna().astype(str)
         if len(non_null) == 0:
             return "empty"
 
@@ -71,12 +115,12 @@ class DataProfiler:
         if pd.api.types.is_bool_dtype(series):
             return "boolean"
         elif pd.api.types.is_numeric_dtype(series):
-            if series.nunique() <= 2 and set(series.dropna().unique()).issubset({0, 1}):
+            if hashable_series.nunique() <= 2 and set(hashable_series.dropna().unique()).issubset({0, 1}):
                 return "binary_indicator"
             return "numeric"
         elif pd.api.types.is_datetime64_any_dtype(series):
             return "datetime"
-        elif series.nunique() / max(len(series), 1) < 0.1:
+        elif hashable_series.nunique() / max(len(series), 1) < 0.1:
             return "categorical"
         return "text"
 
@@ -87,9 +131,10 @@ class DataProfiler:
 
         for col in self.df.columns:
             series = self.df[col]
+            hashable_series = _to_hashable_series(series)
             null_count = int(series.isnull().sum())
             null_pct = round((null_count / total_rows) * 100, 2) if total_rows > 0 else 0
-            distinct_count = int(series.nunique(dropna=True))
+            distinct_count = int(hashable_series.nunique(dropna=True))
             semantic_type = self.infer_semantic_type(series)
 
             col_meta: Dict[str, Any] = {
@@ -115,9 +160,11 @@ class DataProfiler:
                     if finite_distinct > 1 and len(finite_num) > 2:
                         skewness = _finite_float(stats.skew(finite_num), 2)
 
+                    # Preserve integer bounds that a float cannot represent exactly.
+                    bound = int if pd.api.types.is_integer_dtype(finite_num) else _finite_float
                     col_meta.update({
-                        "min": _finite_float(finite_num.min()),
-                        "max": _finite_float(finite_num.max()),
+                        "min": bound(finite_num.min()),
+                        "max": bound(finite_num.max()),
                         "mean": _finite_float(finite_num.mean(), 2),
                         "std": _finite_float(finite_num.std(), 2) if len(finite_num) > 1 else 0.0,
                         "median": _finite_float(finite_num.median(), 2),
@@ -141,7 +188,7 @@ class DataProfiler:
                         ]
             else:
                 # Categorical / text frequencies
-                top_values = series.value_counts(dropna=True).head(5).to_dict()
+                top_values = hashable_series.value_counts(dropna=True).head(5).to_dict()
                 col_meta["top_values"] = {str(k): int(v) for k, v in top_values.items()}
 
             cols_profile[col] = col_meta
@@ -170,7 +217,7 @@ class DataProfiler:
         completeness = max(0.0, 100.0 - (null_cells / total_cells * 100))
 
         # 2. Uniqueness
-        dup_rows = int(self.df.duplicated().sum())
+        dup_rows = self._count_duplicate_rows()
         total_rows = len(self.df)
         uniqueness = max(0.0, 100.0 - ((dup_rows / total_rows * 100) if total_rows > 0 else 0))
 
@@ -211,7 +258,7 @@ class DataProfiler:
     def generate_cleaning_suggestions(self) -> List[Dict[str, str]]:
         """Generate automated intelligent cleaning recommendations."""
         suggestions = []
-        dup_count = int(self.df.duplicated().sum())
+        dup_count = self._count_duplicate_rows()
         if dup_count > 0:
             suggestions.append({
                 "type": "deduplication",
@@ -252,7 +299,7 @@ class DataProfiler:
             "summary": {
                 "row_count": int(self.df.shape[0]),
                 "column_count": int(self.df.shape[1]),
-                "duplicate_rows": int(self.df.duplicated().sum()),
+                "duplicate_rows": self._count_duplicate_rows(),
                 "total_missing_cells": int(self.df.isnull().sum().sum()),
                 "memory_usage_kb": round(self.df.memory_usage(deep=True).sum() / 1024, 2),
             },

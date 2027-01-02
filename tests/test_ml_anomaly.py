@@ -270,3 +270,31 @@ def test_infinite_value_is_returned_as_null():
     assert result["anomalies"][0]["data"] == {"amount": 500.0, "ratio": None}
     # The API sends this result as JSON, which cannot hold inf or NaN
     json.dumps(result, allow_nan=False)
+
+
+@pytest.mark.parametrize("algorithm", ["isolation_forest", "zscore"])
+def test_boolean_feature_columns_are_excluded(algorithm):
+    df = pd.DataFrame({
+        "is_vip": pd.Series([True, False, pd.NA, True, False, True], dtype="boolean"),
+        "age": [20, 21, 22, 23, 24, 200],
+    })
+
+    result = MLAnomalyDetector(
+        df, contamination=0.2, algorithm=algorithm
+    ).detect_anomalies(feature_columns=["is_vip", "age"])
+
+    assert "error" not in result
+    assert result["features_used"] == ["age"]
+    assert result["evaluated_rows"] == len(df)
+
+
+def test_only_boolean_feature_columns_returns_no_numeric_error():
+    df = pd.DataFrame({
+        "flag": [True, False, True, False, True],
+    })
+
+    result = MLAnomalyDetector(df).detect_anomalies(feature_columns=["flag"])
+
+    assert result["total_anomalies"] == 0
+    assert result["anomalies"] == []
+    assert "No numeric features" in result["error"]

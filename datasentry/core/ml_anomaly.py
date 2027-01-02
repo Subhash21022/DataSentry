@@ -139,13 +139,14 @@ class MLAnomalyDetector:
                 "anomalies": [],
             }
 
-        # Select numeric columns
+        # Select numeric columns (exclude booleans, which pandas counts as numeric)
         if feature_columns:
             numeric_cols = [
                 c
                 for c in feature_columns
                 if c in self.df.columns
                 and pd.api.types.is_numeric_dtype(self.df[c])
+                and not pd.api.types.is_bool_dtype(self.df[c])
             ]
         else:
             numeric_cols = self.df.select_dtypes(
@@ -258,7 +259,13 @@ class MLAnomalyDetector:
             # Read each scalar from its column to avoid coercing integer IDs to floats.
             for pos, column in enumerate(self.df.columns):
                 value = self.df.iat[idx, pos]
-                if pd.isna(value) or (
+                if not pd.api.types.is_scalar(value):
+                    row_data[column] = (
+                        str(value.tolist())
+                        if isinstance(value, np.ndarray)
+                        else str(value)
+                    )
+                elif pd.isna(value) or (
                     isinstance(value, (float, np.floating)) and np.isinf(value)
                 ):
                     # JSON has no infinity, so return it as null.
