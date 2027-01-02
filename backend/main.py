@@ -147,13 +147,16 @@ def detect_drift(
     reference_file: UploadFile,
     current_file: UploadFile,
     alpha: float = Form(0.05),
+    correction: str = Form("none"),
 ):
     """Compare shared numeric and categorical columns in two CSV or Parquet files for distribution drift."""
     reference = parse_upload(reference_file.file.read(), reference_file.filename)
     current = parse_upload(current_file.file.read(), current_file.filename)
 
     try:
-        result = DriftDetector(reference, current, alpha=alpha).detect()
+        result = DriftDetector(
+            reference, current, alpha=alpha, correction=correction
+        ).detect()
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 

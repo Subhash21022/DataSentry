@@ -1,6 +1,6 @@
 """Data drift detection for numeric and categorical columns."""
 
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 import numpy as np
 import pandas as pd
@@ -8,6 +8,9 @@ from scipy.stats import chi2_contingency, ks_2samp
 
 # A chi-square p-value is unreliable when expected counts fall below this.
 MIN_EXPECTED_COUNT = 5
+
+# How to adjust p-values when many columns are tested at once.
+CORRECTIONS = ("none", "bh")
 
 
 def _column_kind(series: pd.Series) -> Optional[str]:
@@ -52,6 +55,19 @@ def _group_rare_categories(counts: pd.DataFrame) -> pd.DataFrame:
     return groups
 
 
+def _benjamini_hochberg(p_values: List[float]) -> np.ndarray:
+    """Return Benjamini-Hochberg adjusted p-values in the original order."""
+    p = np.asarray(p_values, dtype=float)
+    n = len(p)
+    order = np.argsort(p)
+    scaled = p[order] * n / np.arange(1, n + 1)
+    # Going from largest to smallest, never let an adjusted value increase.
+    adjusted = np.minimum.accumulate(scaled[::-1])[::-1]
+    result = np.empty(n)
+    result[order] = np.minimum(adjusted, 1.0)
+    return result
+
+
 def _missingness(ref: pd.Series, cur: pd.Series, alpha: float) -> Dict[str, Any]:
     """Compare missing-value rates with a two-proportion chi-square test."""
     ref_missing = int(ref.isna().sum())
@@ -74,9 +90,40 @@ def _missingness(ref: pd.Series, cur: pd.Series, alpha: float) -> Dict[str, Any]
         "reference_missing_rate": round(ref_missing / len(ref), 6),
         "current_missing_rate": round(cur_missing / len(cur), 6),
         "chi2_statistic": round(statistic, 6),
-        "p_value": round(p_value, 6),
+        "p_value": p_value,
         "drift": bool(p_value < alpha),
     }
+
+
+def _apply_correction(columns: Dict[str, Dict[str, Any]], alpha: float) -> None:
+    """Adjust all value and missingness p-values together and update drift."""
+    tests = []
+    for column in columns.values():
+        missingness = column["missingness"]
+        missing = (
+            missingness["reference_missing_count"]
+            + missingness["current_missing_count"]
+        )
+        present = column["reference_count"] + column["current_count"]
+        if column["test"] != "missingness":
+            tests.append(column)
+        # With nothing missing, or nothing present, no rate test was run.
+        if missing and present:
+            tests.append(missingness)
+
+    adjusted = _benjamini_hochberg([test["p_value"] for test in tests])
+    for test, value in zip(tests, adjusted):
+        test["adjusted_p_value"] = round(float(value), 6)
+        test["drift"] = bool(value < alpha)
+
+    for column in columns.values():
+        missingness = column["missingness"]
+        missingness.setdefault("adjusted_p_value", 1.0)
+        if column["test"] == "missingness":
+            column["adjusted_p_value"] = missingness["adjusted_p_value"]
+            column["drift"] = missingness["drift"]
+        else:
+            column["drift"] = column["drift"] or missingness["drift"]
 
 
 class DriftDetector:
@@ -90,6 +137,10 @@ class DriftDetector:
     unchanged. A column is flagged as drifted when either p-value falls below
     ``alpha``. The ``test`` field of each column names the value test that was
     used, or ``missingness`` when no value test could run.
+
+    Testing many columns makes false alarms likely. ``correction="bh"`` applies
+    the Benjamini-Hochberg adjustment to the value and missing-value tests
+    together and flags drift on the adjusted p-values.
     """
 
     def __init__(
@@ -97,16 +148,21 @@ class DriftDetector:
         reference: pd.DataFrame,
         current: pd.DataFrame,
         alpha: float = 0.05,
+        correction: str = "none",
     ):
         if not 0 < alpha < 1:
             raise ValueError("alpha must be between 0 and 1 (exclusive).")
+        if correction not in CORRECTIONS:
+            raise ValueError("correction must be 'none' or 'bh'.")
         self.reference = reference.copy()
         self.current = current.copy()
         self.alpha = alpha
+        self.correction = correction
 
     def detect(self) -> Dict[str, Any]:
         columns: Dict[str, Any] = {}
         skipped: Dict[str, str] = {}
+        too_few_rows: List[str] = []
 
         shared = [c for c in self.reference.columns if c in self.current.columns]
         for col in self.reference.columns:
@@ -147,18 +203,17 @@ class DriftDetector:
             if kinds == {"categorical"}:
                 result = self._compare_categories(ref, cur)
                 if result is None:
-                    if missingness["drift"]:
-                        columns[col] = {
-                            "test": "missingness",
-                            "chi2_statistic": missingness["chi2_statistic"],
-                            "p_value": missingness["p_value"],
-                            "drift": True,
-                            "reference_count": int(len(ref)),
-                            "current_count": int(len(cur)),
-                            "missingness": missingness,
-                        }
-                    else:
-                        skipped[col] = "too few rows per category"
+                    # Kept below only if the missing-value rate drifted.
+                    too_few_rows.append(col)
+                    columns[col] = {
+                        "test": "missingness",
+                        "chi2_statistic": missingness["chi2_statistic"],
+                        "p_value": missingness["p_value"],
+                        "drift": missingness["drift"],
+                        "reference_count": int(len(ref)),
+                        "current_count": int(len(cur)),
+                        "missingness": missingness,
+                    }
                 else:
                     result["missingness"] = missingness
                     result["drift"] = bool(result["drift"] or missingness["drift"])
@@ -180,7 +235,7 @@ class DriftDetector:
             columns[col] = {
                 "test": "ks",
                 "ks_statistic": round(statistic, 6),
-                "p_value": round(p_value, 6),
+                "p_value": p_value,
                 "drift": bool(p_value < self.alpha or missingness["drift"]),
                 "reference_count": int(len(ref_values)),
                 "current_count": int(len(cur_values)),
@@ -189,10 +244,24 @@ class DriftDetector:
                 "missingness": missingness,
             }
 
+        if self.correction == "bh":
+            _apply_correction(columns, self.alpha)
+        for col in too_few_rows:
+            if not columns[col]["drift"]:
+                del columns[col]
+                skipped[col] = "too few rows per category"
+        # Round only now, so the correction uses the exact p-values.
+        for column in columns.values():
+            column["p_value"] = round(column["p_value"], 6)
+            column["missingness"]["p_value"] = round(
+                column["missingness"]["p_value"], 6
+            )
+
         tested = len(columns)
         drifted = sum(1 for c in columns.values() if c["drift"])
         return {
             "alpha": self.alpha,
+            "correction": self.correction,
             "columns": columns,
             "skipped_columns": skipped,
             "summary": {
@@ -221,7 +290,7 @@ class DriftDetector:
         return {
             "test": "chi_square",
             "chi2_statistic": round(statistic, 6),
-            "p_value": round(p_value, 6),
+            "p_value": p_value,
             "drift": bool(p_value < self.alpha),
             "reference_count": int(len(ref)),
             "current_count": int(len(cur)),
